@@ -314,6 +314,18 @@ const CK  = 'sv4_cache';
 const TTL = 5*60*1000;
 const BATCH = 60;
 
+/* ── Progressive load (gviz) ─────────────────────────────────
+   โหลดหมวดสำคัญ (Oil seal / Hydraulic / O-ring) ก่อน → โชว์ทันที
+   แล้วค่อยโหลดส่วนที่เหลือตามมาเบื้องหลัง
+   ใช้ gviz เลือกเฉพาะ 18 คอลัมน์ที่แอปใช้จริง (จาก 47) → เบาลง ~3 เท่า
+   ── ปรับหมวดสำคัญได้ที่ PRI_WHERE (D = คอลัมน์ Group Name) ── */
+const SHEET_ID = '1XUBEXKJAdxr3pffn_Ob5TlTRpgFDIcV3MtJk41zFHoA';
+const GCOLS    = 'B,C,D,E,F,G,H,I,L,M,R,AK,AN,AO,AP,AQ,AR,AS'; // คอลัมน์ที่แอปใช้
+const PRI_WHERE= "D STARTS WITH 'OS' OR D STARTS WITH 'OR' OR D STARTS WITH 'HS' OR D = 'FG-O-RING'";
+function gvizURL(tq){ return `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&tq=`+encodeURIComponent(tq)+'&_='+Date.now(); }
+const Q_PRI  = ()=>gvizURL(`SELECT ${GCOLS} WHERE ${PRI_WHERE}`);
+const Q_REST = ()=>gvizURL(`SELECT ${GCOLS} WHERE NOT (${PRI_WHERE}) OR D IS NULL`);
+
 // Column candidate names (ลำดับสำคัญ: แม่นที่สุดก่อน)
 const CM = {
   itemNo:  ['Item No.','Item No','ItemNo','ITEM NO'],
@@ -342,10 +354,24 @@ let curPage=1, lastFiltered=[];
 
 /* ── CSV ── */
 function parseCSV(txt){
-  const lines=txt.trim().split('\n'); if(lines.length<2) return{h:[],r:[]};
-  const pr=l=>{const a=[];let q=false,c='';for(const ch of l){if(ch==='"')q=!q;else if(ch===','&&!q){a.push(c.trim());c='';}else c+=ch;}a.push(c.trim());return a;};
-  const h=pr(lines[0]);
-  const r=lines.slice(1).map(l=>{const v=pr(l);const o={};h.forEach((k,i)=>o[k]=v[i]||'');return o;}).filter(o=>Object.values(o).some(v=>v!==''));
+  // parser แบบ quote-aware: รองรับ , และ newline ที่อยู่ในเครื่องหมายคำพูด
+  const recs=[]; let row=[], cell='', q=false;
+  for(let i=0;i<txt.length;i++){
+    const ch=txt[i];
+    if(q){
+      if(ch==='"'){ if(txt[i+1]==='"'){cell+='"';i++;} else q=false; }
+      else cell+=ch;
+    }else{
+      if(ch==='"') q=true;
+      else if(ch===',') { row.push(cell.trim()); cell=''; }
+      else if(ch==='\n'){ row.push(cell.trim()); recs.push(row); row=[]; cell=''; }
+      else if(ch!=='\r') cell+=ch;
+    }
+  }
+  if(cell!==''||row.length){ row.push(cell.trim()); recs.push(row); }
+  if(recs.length<2) return{h:[],r:[]};
+  const h=recs[0];
+  const r=recs.slice(1).map(v=>{const o={};h.forEach((k,i)=>o[k]=v[i]||'');return o;}).filter(o=>Object.values(o).some(v=>v!==''));
   return{h,r};
 }
 
@@ -398,31 +424,49 @@ function skeleton(){
 }
 
 /* ── Load ── */
+async function fetchText(url){
+  const res=await fetch(url);
+  if(!res.ok) throw new Error('HTTP '+res.status);
+  return res.text();
+}
+
 async function loadData(){
   const btn=document.getElementById('refreshBtn'); btn.classList.add('spinning');
   document.getElementById('dot').className='dot spin2';
   document.getElementById('stxt').textContent='กำลังโหลด…';
-
-  const cached=lc();
-  if(cached){ skeleton(); applyData(cached.t); setS(cached.stale?'warn':'ok',cached.stale?'กำลังอัปเดต…':'Cache'); }
-  else skeleton();
+  skeleton();
 
   try{
-    const res=await fetch(CSV+'&t='+Date.now());
-    if(!res.ok) throw new Error('HTTP '+res.status);
-    const txt=await res.text(); sc(txt); applyData(txt);
+    // ── Phase 1: หมวดสำคัญ (Oil seal / Hydraulic / O-ring) → โชว์ทันที ──
+    const t1=await fetchText(Q_PRI());
+    applyData(t1);
+    setS('warn',`หมวดหลัก ${rows.length.toLocaleString()} รายการ · กำลังโหลดส่วนที่เหลือ…`);
+  }catch(e){
+    document.getElementById('tContent').innerHTML=`<div class="cstate"><div class="ico">⚠️</div><b>โหลดข้อมูลไม่ได้</b><p>${e.message}</p><button class="btn btn-blue" onclick="loadData()">↻ ลองใหม่</button></div>`;
+    setS('err','ออฟไลน์'); btn.classList.remove('spinning'); return;
+  }
+
+  try{
+    // ── Phase 2: ส่วนที่เหลือ → ต่อท้ายเบื้องหลัง ──
+    const t2=await fetchText(Q_REST());
+    appendData(t2);
     setS('ok','อัปเดต '+new Date().toLocaleTimeString('th-TH'));
   }catch(e){
-    if(!rows.length){
-      document.getElementById('tContent').innerHTML=`<div class="cstate"><div class="ico">⚠️</div><b>โหลดข้อมูลไม่ได้</b><p>${e.message}</p><button class="btn btn-blue" onclick="loadData()">↻ ลองใหม่</button></div>`;
-    }
-    setS('err','ออฟไลน์');
+    // โหลดส่วนที่เหลือไม่สำเร็จ แต่ยังมีหมวดหลักให้ใช้งานได้
+    setS('warn','โหลดหมวดหลักแล้ว (ส่วนที่เหลือโหลดไม่ครบ)');
   }
   btn.classList.remove('spinning');
 }
 
 function applyData(txt){
   const{h,r}=parseCSV(txt); hdrs=h; rows=r; colMap=buildMap();
+  fillFilters(); updateStats(); render();
+}
+
+function appendData(txt){
+  const{h,r}=parseCSV(txt);
+  if(!hdrs.length){ hdrs=h; colMap=buildMap(); }
+  rows=rows.concat(r);
   fillFilters(); updateStats(); render();
 }
 
@@ -449,25 +493,32 @@ function updateStats(){
   document.getElementById('sBrand').textContent=brands.size;
 }
 
-/* ── Wildcard Search ─────────────────────────────────────────
-   รองรับ:  k21*100*110*  →  * = อะไรก็ได้
+/* ── Smart Search (Token-based AND) ──────────────────────────
+   ตัดคำค้นด้วยช่องว่าง → ทุก token ต้องเจอ (ไม่สนลำดับ)
+   รองรับ:  k21 30 38     →  เจอ "K21 U-Ring 30X38X4"
+            k21*100*110*  →  * = อะไรก็ได้  (ใช้ใน token ได้)
             k21?100       →  ? = 1 ตัวพอดี
-            ไม่มี * หรือ ? → ค้นหาปกติ (contains)
-   ค้นใน: Item No, Description, Brand, Part No, Vendor
+   ค้นรวมทุก field: Item No, Description, Brand, Part No, Vendor
 ──────────────────────────────────────────────────────────── */
 function buildMatcher(q){
   if(!q) return null;
-  // ถ้าไม่มี wildcard → ใช้ includes (เร็วกว่า)
-  if(!q.includes('*') && !q.includes('?')){
-    return hay => hay.includes(q);
-  }
-  // แปลง wildcard → RegExp
-  // escape พิเศษ regex ยกเว้น * และ ?
-  const escaped = q.replace(/[.+^${}()|[\]\\]/g, '\\$&')
-                   .replace(/\*/g, '.*')
-                   .replace(/\?/g, '.');
-  const re = new RegExp(escaped);
-  return hay => re.test(hay);
+  const tokens = q.split(/\s+/).filter(Boolean);
+  if(!tokens.length) return null;
+  // สร้าง matcher แยกแต่ละ token
+  const tokenMatchers = tokens.map(t=>{
+    // ไม่มี wildcard → ใช้ includes (เร็วกว่า)
+    if(!t.includes('*') && !t.includes('?')){
+      return hay => hay.includes(t);
+    }
+    // แปลง wildcard → RegExp (escape พิเศษ regex ยกเว้น * และ ?)
+    const escaped = t.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+                     .replace(/\*/g, '.*')
+                     .replace(/\?/g, '.');
+    const re = new RegExp(escaped);
+    return hay => re.test(hay);
+  });
+  // ทุก token ต้องเจอใน hay (AND)
+  return hay => tokenMatchers.every(m=>m(hay));
 }
 
 function getQ(){ return(document.getElementById('srchD').value||document.getElementById('srchM').value).toLowerCase().trim(); }
@@ -480,9 +531,9 @@ function filtered(){
         fs=document.getElementById('fStock').value;
   return rows.filter(row=>{
     if(match){
-      // ค้นแต่ละ field แยก (wildcard ใช้ | ใน hay ไม่ได้เพราะ * จะข้าม |)
-      const fields=[g(row,'itemNo'),g(row,'desc'),g(row,'brand'),g(row,'partNo'),g(row,'vendor')];
-      if(!fields.some(f=>match(f.toLowerCase()))) return false;
+      // รวมทุก field เป็น hay เดียว → token คนละคำเจอคนละ field ได้
+      const hay=[g(row,'itemNo'),g(row,'desc'),g(row,'brand'),g(row,'partNo'),g(row,'vendor')].join(' ').toLowerCase();
+      if(!match(hay)) return false;
     }
     if(fg&&g(row,'group')!==fg) return false;
     if(ft&&g(row,'type')!==ft) return false;
