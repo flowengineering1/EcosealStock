@@ -20,6 +20,7 @@
   --red:#f87171;--red-bg:rgba(248,113,113,.12);
   --yellow:#fbbf24;--yellow-bg:rgba(251,191,36,.12);
   --blue-bg:rgba(79,147,255,.12);
+  --purple:#c084fc;--purple-d:#a855f7;--purple-bg:rgba(192,132,252,.1);
   --text:#f0f4ff;
   --text-2:#b8c4d8;
   --text-3:#7a8fa8;
@@ -146,7 +147,8 @@ td.ra{text-align:right}
 .mc-pb{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:9px 11px}
 .mc-lbl{font-size:10.5px;color:var(--text-3);font-weight:700;margin-bottom:3px;text-transform:uppercase;letter-spacing:.4px}
 .mc-val{font-size:15px;font-weight:700;font-family:var(--mono)}
-.mc-val.green{color:var(--green)}.mc-val.orange{color:var(--orange)}
+.mc-val.green{color:var(--green)}.mc-val.orange{color:var(--orange)}.mc-val.purple{color:var(--purple)}
+.mc-pb.shopee{grid-column:1/-1;background:var(--purple-bg);border-color:rgba(192,132,252,.35)}
 .mc-foot{display:flex;align-items:center;justify-content:space-between}
 .mc-arr{font-size:11.5px;color:var(--text-3);font-weight:600}
 
@@ -186,6 +188,8 @@ td.ra{text-align:right}
 .pc.hl .pc-val{color:var(--green);font-size:21px}
 .pc.hl2 .pc-val{color:var(--orange);font-size:21px}
 .pc.cost .pc-val{color:var(--red);font-size:18px}
+.pc.shopee{background:var(--purple-bg);border-color:rgba(192,132,252,.35)}
+.pc.shopee .pc-val{color:var(--purple);font-size:21px}
 /* stock grid */
 .sg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .sb{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:13px}
@@ -402,6 +406,16 @@ function g(row,k){ return colMap[k]?row[colMap[k]]||'':''; }
 function fp(v){ const n=parseFloat(String(v).replace(/[^0-9.]/g,'')); return isNaN(n)||n===0?'—':'฿'+n.toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2}); }
 function fn(v){ const n=parseFloat(String(v).replace(/[^0-9.]/g,'')); return isNaN(n)?'—':n.toLocaleString('th-TH'); }
 function nv(v){ return parseFloat(String(v).replace(/[^0-9.]/g,''))||0; }
+/* ── Shopee price: คำนวนจาก Price List 01 (Max) ── */
+function shopeePrice(v){
+  const n=nv(v); if(n<=0) return null;
+  let m;
+  if(n>1000) m=1.2;             // เกิน 1000 → ×1.2
+  else if(n>=500) m=1.3;        // 500–1000 → ×1.3
+  else m=1.57;                  // < 500 → ×1.57
+  return n*m;
+}
+function fpShopee(v){ const p=shopeePrice(v); return p===null?'—':'฿'+p.toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2}); }
 function slvl(v){ const n=parseInt(v)||0; return n===0?'zero':n<=10?'low':n<=50?'mid':'high'; }
 const SBCLS={high:'bg-g',mid:'bg-b',low:'bg-y',zero:'bg-r'};
 const SBLBL={high:'มาก',mid:'ปานกลาง',low:'น้อย',zero:'หมด'};
@@ -725,6 +739,7 @@ function renderCards(data){
         <div class="mc-prices">
           <div class="mc-pb"><div class="mc-lbl">List 01 (Max)</div><div class="mc-val green">${fp(g(row,'p01'))}</div></div>
           <div class="mc-pb"><div class="mc-lbl">List 06 (Min)</div><div class="mc-val orange">${fp(g(row,'p06'))}</div></div>
+          <div class="mc-pb shopee"><div class="mc-lbl">Price List Shopee</div><div class="mc-val purple">${fpShopee(g(row,'p01'))}</div></div>
         </div>
         <div class="mc-foot">
           <span class="badge ${SBCLS[l]}">● ${n} — ${SBLBL[l]}</span>
@@ -746,6 +761,7 @@ function openModal(row){
 
   const prices=[
     {lbl:'Price List 01 (Max)',k:'p01',cls:'hl'},
+    {lbl:'Price List Shopee',k:'p01',cls:'shopee',shopee:true},
     {lbl:'Price List 02',k:'p02',cls:''},
     {lbl:'Price List 03',k:'p03',cls:''},
     {lbl:'Price List 04',k:'p04',cls:''},
@@ -753,7 +769,7 @@ function openModal(row){
     {lbl:'Price List 06 (Min)',k:'p06',cls:'hl2'},
     {lbl:'Item Cost',k:'cost',cls:'cost'},
   ];
-  const pg=prices.map(p=>`<div class="pc ${p.cls}"><div class="pc-lbl">${p.lbl}</div><div class="pc-val">${fp(g(row,p.k))}</div></div>`).join('');
+  const pg=prices.map(p=>`<div class="pc ${p.cls}"><div class="pc-lbl">${p.lbl}</div><div class="pc-val">${p.shopee?fpShopee(g(row,p.k)):fp(g(row,p.k))}</div></div>`).join('');
 
   const stockHTML=`<div class="sg">
     <div class="sb tot"><div class="sb-lbl">InStock (รวม)</div><div class="sb-val">${fn(g(row,'inStock'))}</div></div>
