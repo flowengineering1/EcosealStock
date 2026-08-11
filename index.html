@@ -289,7 +289,7 @@ td.ra{text-align:right}
       </div>
     </div>
     <div class="hdr-right">
-      <a class="btn-datasrc" href="https://docs.google.com/spreadsheets/d/1XUBEXKJAdxr3pffn_Ob5TlTRpgFDIcV3MtJk41zFHoA/edit?usp=sharing" target="_blank" rel="noopener">
+      <a class="btn-datasrc" href="https://docs.google.com/spreadsheets/d/1XUBEXKJAdxr3pffn_Ob5TlTRpgFDIcV3MtJk41zFHoA/edit?gid=402288672#gid=402288672" target="_blank" rel="noopener">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
         Data Source
       </a>
@@ -358,23 +358,18 @@ td.ra{text-align:right}
 <div class="card-grid" id="cardGrid"></div>
 
 <script>
-const CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRjThooLfYLjGo2F9AZRpaQFivk3ZHuH2k5IinkEn9y8MvwSqCzTBzzynRfu1uJlQ/pub?output=csv';
-const CK  = 'sv4_cache';
+const SHEET_ID  = '1XUBEXKJAdxr3pffn_Ob5TlTRpgFDIcV3MtJk41zFHoA';
+const SHEET_GID = '402288672';
+const CK  = 'sv5_cache';
 const TTL = 5*60*1000;
 const BATCH = 60;
 
-/* ── Progressive load (gviz) ─────────────────────────────────
-   โหลดหมวดสำคัญ (Oil seal / Hydraulic / O-ring) ก่อน → โชว์ทันที
-   แล้วค่อยโหลดส่วนที่เหลือตามมาเบื้องหลัง
-   ใช้ gviz เลือกเฉพาะ 18 คอลัมน์ที่แอปใช้จริง (จาก 47) → เบาลง ~3 เท่า
-   ── ปรับหมวดสำคัญได้ที่ PRI_WHERE (D = คอลัมน์ Group Name) ── */
-const SHEET_ID = '1XUBEXKJAdxr3pffn_Ob5TlTRpgFDIcV3MtJk41zFHoA';
-const GCOLS    = 'B,C,D,E,F,G,H,I,L,M,R,AK,AN,AO,AP,AQ,AR,AS'; // คอลัมน์ที่แอปใช้
-const PRI_WHERE= "D STARTS WITH 'OS' OR D STARTS WITH 'OR' OR D STARTS WITH 'HS' OR D = 'FG-O-RING'";
-function gvizURL(tq){ return `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&tq=`+encodeURIComponent(tq)+'&_='+Date.now(); }
-const Q_PRI  = ()=>gvizURL(`SELECT ${GCOLS} WHERE ${PRI_WHERE}`);
-const Q_REST = ()=>gvizURL(`SELECT ${GCOLS} WHERE NOT (${PRI_WHERE}) OR D IS NULL`);
-
+/* อ่าน header จาก Google Sheets ก่อน แล้วเลือกคอลัมน์จาก "ชื่อ" จริง
+   จึงไม่ผูกกับตำแหน่ง A/B/C และยังดึงเฉพาะคอลัมน์ที่หน้าเว็บใช้งาน */
+function gvizURL(tq){
+  const base=`https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&gid=${SHEET_GID}`;
+  return base+(tq?'&tq='+encodeURIComponent(tq):'')+'&_='+Date.now();
+}
 // Column candidate names (ลำดับสำคัญ: แม่นที่สุดก่อน)
 const CM = {
   itemNo:  ['Item No.','Item No','ItemNo','ITEM NO'],
@@ -384,9 +379,11 @@ const CM = {
   vendor:  ['VendorCode','Vendor Code','Vendor'],
   brand:   ['Brand','แบรนด์'],
   partNo:  ['Part No.','Part No','PartNo'],
+  model:   ['Model','MODEL','รุ่น'],
   uom:     ['Inventory UoM','UoM','Unit','หน่วย'],
   inStock: ['InStock','In Stock','Stock','คงเหลือ'],
   whsBkk:  ['WHS-BKK','WHS BKK'],
+  whsBkkP: ['WHS-BKK-P','WHS BKK P','WHSBKKP','whs-bkk-p','whs_bkk_p'],
   whsMtp:  ['WHS-MTP','WHS MTP','WHSMTP','whs-mtp','whs_mtp'],
   cost:    ['Item Cost','Cost','ต้นทุน'],
   p01:     ['Price List 01','Price List 01 (Max)','PriceList01','PL01','Price List 1'],
@@ -425,23 +422,31 @@ function parseCSV(txt){
 }
 
 /* ── Col resolver ── */
-function resolveCol(cands){
-  for(const c of cands){ const f=hdrs.find(h=>h.trim()===c); if(f) return f; }
-  for(const c of cands){ const f=hdrs.find(h=>h.trim().toLowerCase()===c.toLowerCase()); if(f) return f; }
-  for(const c of cands){ const f=hdrs.find(h=>h.toLowerCase().includes(c.toLowerCase())); if(f) return f; }
+function resolveCol(cands,headers=hdrs){
+  for(const c of cands){ const f=headers.find(h=>h.trim()===c); if(f) return f; }
+  for(const c of cands){ const f=headers.find(h=>h.trim().toLowerCase()===c.toLowerCase()); if(f) return f; }
+  for(const c of cands){ const f=headers.find(h=>h.toLowerCase().includes(c.toLowerCase())); if(f) return f; }
   return '';
 }
-function buildMap(){
+function buildMap(headers=hdrs,debug=true){
   const m={};
-  for(const[k,v] of Object.entries(CM)) m[k]=resolveCol(v);
-  // 🔍 Debug: ดู header จริงๆ ใน Console (F12)
-  console.log('📋 Headers จาก Sheet:', hdrs);
-  console.log('🗺️ Column Map:', m);
-  const missing = Object.entries(m).filter(([k,v])=>!v).map(([k])=>k);
-  if(missing.length) console.warn('⚠️ ไม่พบ column:', missing);
+  for(const[k,v] of Object.entries(CM)) m[k]=resolveCol(v,headers);
+  if(debug){
+    // 🔍 Debug: ดู header จริงๆ ใน Console (F12)
+    console.log('📋 Headers จาก Sheet:', headers);
+    console.log('🗺️ Column Map:', m);
+    const missing = Object.entries(m).filter(([k,v])=>!v).map(([k])=>k);
+    if(missing.length) console.warn('⚠️ ไม่พบ column:', missing);
+  }
   return m;
 }
 function g(row,k){ return colMap[k]?row[colMap[k]]||'':''; }
+
+function columnLetter(index){
+  let n=index+1, out='';
+  while(n){ n--; out=String.fromCharCode(65+n%26)+out; n=Math.floor(n/26); }
+  return out;
+}
 
 /* ── Format ── */
 function fp(v){ const n=parseFloat(String(v).replace(/[^0-9.]/g,'')); return isNaN(n)||n===0?'—':'฿'+n.toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2}); }
@@ -491,15 +496,40 @@ async function fetchText(url){
   return res.text();
 }
 
+async function buildDataQueries(){
+  const probe=await fetchText(gvizURL('SELECT * LIMIT 1'));
+  const {h:sourceHeaders}=parseCSV(probe);
+  if(!sourceHeaders.length) throw new Error('ไม่พบหัวตารางใน Google Sheets');
+
+  const sourceMap=buildMap(sourceHeaders,false);
+  const required=['itemNo','desc','group','inStock','cost','p01','p06'];
+  const missing=required.filter(k=>!sourceMap[k]);
+  if(missing.length) throw new Error('ไม่พบคอลัมน์ที่จำเป็น: '+missing.join(', '));
+
+  const indexes=[...new Set(Object.values(sourceMap)
+    .filter(Boolean)
+    .map(name=>sourceHeaders.indexOf(name))
+    .filter(index=>index>=0))].sort((a,b)=>a-b);
+  const selectCols=indexes.map(columnLetter).join(',');
+  const groupCol=columnLetter(sourceHeaders.indexOf(sourceMap.group));
+  const priority=`${groupCol} STARTS WITH 'OS' OR ${groupCol} STARTS WITH 'OR' OR ${groupCol} STARTS WITH 'HS' OR ${groupCol} = 'FG-O-RING'`;
+  return {
+    primary:gvizURL(`SELECT ${selectCols} WHERE ${priority}`),
+    rest:gvizURL(`SELECT ${selectCols} WHERE NOT (${priority}) OR ${groupCol} IS NULL`),
+  };
+}
+
 async function loadData(){
   const btn=document.getElementById('refreshBtn'); btn.classList.add('spinning');
   document.getElementById('dot').className='dot spin2';
   document.getElementById('stxt').textContent='กำลังโหลด…';
   skeleton();
 
+  let queries;
   try{
+    queries=await buildDataQueries();
     // ── Phase 1: หมวดสำคัญ (Oil seal / Hydraulic / O-ring) → โชว์ทันที ──
-    const t1=await fetchText(Q_PRI());
+    const t1=await fetchText(queries.primary);
     applyData(t1);
     setS('warn',`หมวดหลัก ${rows.length.toLocaleString()} รายการ · กำลังโหลดส่วนที่เหลือ…`);
   }catch(e){
@@ -509,7 +539,7 @@ async function loadData(){
 
   try{
     // ── Phase 2: ส่วนที่เหลือ → ต่อท้ายเบื้องหลัง ──
-    const t2=await fetchText(Q_REST());
+    const t2=await fetchText(queries.rest);
     appendData(t2);
     setS('ok','อัปเดต '+new Date().toLocaleTimeString('th-TH'));
   }catch(e){
@@ -593,7 +623,7 @@ function filtered(){
   return rows.filter(row=>{
     if(match){
       // รวมทุก field เป็น hay เดียว → token คนละคำเจอคนละ field ได้
-      const hay=[g(row,'itemNo'),g(row,'desc'),g(row,'brand'),g(row,'partNo'),g(row,'vendor')].join(' ').toLowerCase();
+      const hay=[g(row,'itemNo'),g(row,'desc'),g(row,'brand'),g(row,'partNo'),g(row,'model'),g(row,'vendor')].join(' ').toLowerCase();
       if(!match(hay)) return false;
     }
     if(fg&&g(row,'group')!==fg) return false;
@@ -689,6 +719,7 @@ const TCOLS=[
   {k:'vendor', lbl:'Vendor',            cls:''},
   {k:'brand',  lbl:'Brand',             cls:''},
   {k:'partNo', lbl:'Part No.',          cls:''},
+  {k:'model',  lbl:'Model',             cls:''},
   {k:'uom',    lbl:'UoM',               cls:''},
   {k:'inStock',lbl:'InStock',           cls:'ra'},
   {k:'whsBkk', lbl:'WHS-BKK',          cls:'ra'},
@@ -778,7 +809,7 @@ function renderCards(data){
       card.innerHTML=`
         <div class="mc-code">${g(row,'itemNo')||'—'}</div>
         <div class="mc-name">${g(row,'desc')||'—'}</div>
-        <div class="mc-sub">${[g(row,'brand'),g(row,'group'),g(row,'type')].filter(Boolean).join(' · ')||'—'}</div>
+        <div class="mc-sub">${[g(row,'brand'),g(row,'model'),g(row,'group'),g(row,'type')].filter(Boolean).join(' · ')||'—'}</div>
         <div class="mc-prices">
           <div class="mc-pb"><div class="mc-lbl">List 01 (Max)</div><div class="mc-val green">${fp(g(row,'p01'))}</div></div>
           <div class="mc-pb"><div class="mc-lbl">List 06 (Min)</div><div class="mc-val orange">${fp(g(row,'p06'))}</div></div>
@@ -828,6 +859,7 @@ function openModal(row){
     ['Vendor Code',    g(row,'vendor')],
     ['Brand',          g(row,'brand')],
     ['Part No.',       g(row,'partNo')],
+    ['Model',          g(row,'model')],
     ['Inventory UoM',  g(row,'uom')],
   ];
   // extra columns not in map
@@ -868,6 +900,7 @@ function exportExcel(){
     {k:'vendor',lbl:'Vendor Code'},
     {k:'brand',lbl:'Brand'},
     {k:'partNo',lbl:'Part No.'},
+    {k:'model',lbl:'Model'},
     {k:'uom',lbl:'Inventory UoM'},
     {k:'inStock',lbl:'InStock'},
     {k:'whsBkk',lbl:'WHS-BKK'},
@@ -932,8 +965,7 @@ else showGate();
 if('serviceWorker' in navigator){
   const SW = `
 const CV = 'sv-shell-v1';
-const DV = 'sv-csv-v1';
-const CSV_URL = '${CSV}';
+const DV = 'sv-csv-v2';
 const TTL = 5*60*1000;
 
 self.addEventListener('install', e => { self.skipWaiting(); });
@@ -947,9 +979,12 @@ self.addEventListener('fetch', e => {
     ));
     return;
   }
-  if(url.includes('spreadsheets') && url.includes('output=csv')){
+  if(url.includes('/spreadsheets/d/${SHEET_ID}/gviz/tq') && url.includes('tqx=out')){
     e.respondWith(caches.open(DV).then(async c => {
-      const cached = await c.match(CSV_URL);
+      const cacheUrl = new URL(url);
+      cacheUrl.searchParams.delete('_');
+      const cacheKey = cacheUrl.toString();
+      const cached = await c.match(cacheKey);
       if(cached){
         const ts = cached.headers.get('x-cached-at');
         if(ts && Date.now()-parseInt(ts) < TTL) return cached;
@@ -959,7 +994,7 @@ self.addEventListener('fetch', e => {
         const body = await res.text();
         const headers = new Headers({'Content-Type':'text/csv','x-cached-at':String(Date.now())});
         const synth = new Response(body, {status:200, headers});
-        c.put(CSV_URL, synth.clone());
+        c.put(cacheKey, synth.clone());
         return synth;
       } catch(err){ return cached || new Response('',{status:503}); }
     }));
