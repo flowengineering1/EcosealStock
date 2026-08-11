@@ -93,7 +93,7 @@ select.ctrl option{background:#141a26;color:var(--text)}
 
 /* TABLE */
 .table-outer{flex:1;overflow:auto;padding:16px 20px 0;min-height:0}
-.tw{background:var(--card);border:1px solid var(--border);border-radius:var(--r-lg);overflow:hidden;min-width:1140px}
+.tw{background:var(--card);border:1px solid var(--border);border-radius:var(--r-lg);overflow:hidden;min-width:1450px}
 table{width:100%;border-collapse:collapse}
 thead{position:sticky;top:0;z-index:10}
 th{background:#0a0e18;border-bottom:1px solid var(--border);padding:10px 12px;text-align:left;font-size:11px;font-weight:700;color:var(--text-2);text-transform:uppercase;letter-spacing:.7px;white-space:nowrap;cursor:pointer;user-select:none;transition:color .15s,background .15s}
@@ -321,6 +321,10 @@ td.ra{text-align:right}
   <select class="ctrl" id="fType"><option value="">Type ทั้งหมด</option></select>
   <select class="ctrl" id="fBrand"><option value="">Brand ทั้งหมด</option></select>
   <select class="ctrl" id="fVendor"><option value="">Vendor ทั้งหมด</option></select>
+  <select class="ctrl" id="fModel"><option value="">Model ทั้งหมด</option></select>
+  <select class="ctrl" id="fId"><option value="">ID ทั้งหมด</option></select>
+  <select class="ctrl" id="fOd"><option value="">OD ทั้งหมด</option></select>
+  <select class="ctrl" id="fCs"><option value="">CS (Thk) ทั้งหมด</option></select>
   <select class="ctrl" id="fStock">
     <option value="">Stock ทั้งหมด</option>
     <option value="high">มาก (&gt;50)</option>
@@ -380,6 +384,9 @@ const CM = {
   brand:   ['Brand','แบรนด์'],
   partNo:  ['Part No.','Part No','PartNo'],
   model:   ['Model','MODEL','รุ่น'],
+  id:      ['ID','Inside Diameter','I.D.'],
+  od:      ['OD','Outside Diameter','O.D.'],
+  cs:      ['CS (Thk)','CS(Thk)','CS (THK)','Cross Section','Thickness'],
   uom:     ['Inventory UoM','UoM','Unit','หน่วย'],
   inStock: ['InStock','In Stock','Stock','คงเหลือ'],
   whsBkk:  ['WHS-BKK','WHS BKK'],
@@ -565,11 +572,13 @@ function appendData(txt){
 function fillFilters(){
   const fill=(id,key)=>{
     const sel=document.getElementById(id), prev=sel.value;
-    const vals=[...new Set(rows.map(r=>g(r,key)).filter(Boolean))].sort();
+    const vals=[...new Set(rows.map(r=>g(r,key)).filter(Boolean))]
+      .sort((a,b)=>String(a).localeCompare(String(b),'th',{numeric:true,sensitivity:'base'}));
     sel.innerHTML=`<option value="">${sel.options[0].text}</option>`+vals.map(v=>`<option value="${v}">${v}</option>`).join('');
     if(prev) sel.value=prev;
   };
   fill('fGroup','group'); fill('fType','type'); fill('fBrand','brand'); fill('fVendor','vendor');
+  fill('fModel','model'); fill('fId','id'); fill('fOd','od'); fill('fCs','cs');
 }
 
 /* ── Stats ── */
@@ -619,17 +628,23 @@ function filtered(){
   const match = buildMatcher(q);
   const fg=document.getElementById('fGroup').value, ft=document.getElementById('fType').value,
         fb=document.getElementById('fBrand').value, fv=document.getElementById('fVendor').value,
+        fm=document.getElementById('fModel').value, fid=document.getElementById('fId').value,
+        fod=document.getElementById('fOd').value, fcs=document.getElementById('fCs').value,
         fs=document.getElementById('fStock').value;
   return rows.filter(row=>{
     if(match){
       // รวมทุก field เป็น hay เดียว → token คนละคำเจอคนละ field ได้
-      const hay=[g(row,'itemNo'),g(row,'desc'),g(row,'brand'),g(row,'partNo'),g(row,'model'),g(row,'vendor')].join(' ').toLowerCase();
+      const hay=[g(row,'itemNo'),g(row,'desc'),g(row,'brand'),g(row,'partNo'),g(row,'model'),g(row,'id'),g(row,'od'),g(row,'cs'),g(row,'vendor')].join(' ').toLowerCase();
       if(!match(hay)) return false;
     }
     if(fg&&g(row,'group')!==fg) return false;
     if(ft&&g(row,'type')!==ft) return false;
     if(fb&&g(row,'brand')!==fb) return false;
     if(fv&&g(row,'vendor')!==fv) return false;
+    if(fm&&g(row,'model')!==fm) return false;
+    if(fid&&g(row,'id')!==fid) return false;
+    if(fod&&g(row,'od')!==fod) return false;
+    if(fcs&&g(row,'cs')!==fcs) return false;
     if(fs&&slvl(g(row,'inStock'))!==fs) return false;
     return true;
   });
@@ -720,6 +735,9 @@ const TCOLS=[
   {k:'brand',  lbl:'Brand',             cls:''},
   {k:'partNo', lbl:'Part No.',          cls:''},
   {k:'model',  lbl:'Model',             cls:''},
+  {k:'id',     lbl:'ID',                cls:'ra'},
+  {k:'od',     lbl:'OD',                cls:'ra'},
+  {k:'cs',     lbl:'CS (Thk)',          cls:'ra'},
   {k:'uom',    lbl:'UoM',               cls:''},
   {k:'inStock',lbl:'InStock',           cls:'ra'},
   {k:'whsBkk', lbl:'WHS-BKK',          cls:'ra'},
@@ -775,6 +793,7 @@ function renderTable(data){
         }
         else if(col.k==='brand'){td.className='td-bold';td.textContent=raw||'—';}
         else if(col.k==='partNo'){td.className='td-code';td.textContent=raw||'—';}
+        else if(col.k==='id'||col.k==='od'||col.k==='cs'){td.className='ra';td.innerHTML=`<span class="snum">${raw||'—'}</span>`;}
         else if(col.k==='p01'){td.className='p-max';td.textContent=fp(raw);}
         else if(col.k==='p06'){td.className='p-min';td.textContent=fp(raw);}
         else if(col.k==='cost'){td.className='p-cost';td.textContent=fp(raw);}
@@ -810,6 +829,7 @@ function renderCards(data){
         <div class="mc-code">${g(row,'itemNo')||'—'}</div>
         <div class="mc-name">${g(row,'desc')||'—'}</div>
         <div class="mc-sub">${[g(row,'brand'),g(row,'model'),g(row,'group'),g(row,'type')].filter(Boolean).join(' · ')||'—'}</div>
+        <div class="mc-sub">${[['ID',g(row,'id')],['OD',g(row,'od')],['CS',g(row,'cs')]].filter(([,v])=>v).map(([k,v])=>`${k}: ${v}`).join(' · ')||'ขนาด: —'}</div>
         <div class="mc-prices">
           <div class="mc-pb"><div class="mc-lbl">List 01 (Max)</div><div class="mc-val green">${fp(g(row,'p01'))}</div></div>
           <div class="mc-pb"><div class="mc-lbl">List 06 (Min)</div><div class="mc-val orange">${fp(g(row,'p06'))}</div></div>
@@ -831,7 +851,7 @@ function renderCards(data){
 function openModal(row){
   document.getElementById('mCode').textContent=g(row,'itemNo')||'—';
   document.getElementById('mName').textContent=g(row,'desc')||'—';
-  document.getElementById('mSub').textContent=[g(row,'brand'),g(row,'group'),g(row,'type'),g(row,'uom')&&('UoM: '+g(row,'uom'))].filter(Boolean).join(' · ');
+  document.getElementById('mSub').textContent=[g(row,'brand'),g(row,'model'),g(row,'group'),g(row,'type'),g(row,'uom')&&('UoM: '+g(row,'uom'))].filter(Boolean).join(' · ');
 
   const prices=[
     {lbl:'Price List 01 (Max)',k:'p01',cls:'hl'},
@@ -860,6 +880,9 @@ function openModal(row){
     ['Brand',          g(row,'brand')],
     ['Part No.',       g(row,'partNo')],
     ['Model',          g(row,'model')],
+    ['ID',             g(row,'id')],
+    ['OD',             g(row,'od')],
+    ['CS (Thk)',       g(row,'cs')],
     ['Inventory UoM',  g(row,'uom')],
   ];
   // extra columns not in map
@@ -901,6 +924,9 @@ function exportExcel(){
     {k:'brand',lbl:'Brand'},
     {k:'partNo',lbl:'Part No.'},
     {k:'model',lbl:'Model'},
+    {k:'id',lbl:'ID'},
+    {k:'od',lbl:'OD'},
+    {k:'cs',lbl:'CS (Thk)'},
     {k:'uom',lbl:'Inventory UoM'},
     {k:'inStock',lbl:'InStock'},
     {k:'whsBkk',lbl:'WHS-BKK'},
@@ -926,7 +952,7 @@ function exportExcel(){
 
 /* ── EVENTS ── */
 let st; ['srchD','srchM'].forEach(id=>{ document.getElementById(id).addEventListener('input',()=>{ clearTimeout(st); st=setTimeout(render,180); }); });
-['fGroup','fType','fBrand','fVendor','fStock'].forEach(id=>document.getElementById(id).addEventListener('change',render));
+['fGroup','fType','fBrand','fVendor','fModel','fId','fOd','fCs','fStock'].forEach(id=>document.getElementById(id).addEventListener('change',render));
 document.getElementById('perPage').addEventListener('change',()=>{ curPage=1; renderPage(); });
 
 // mobile search show
